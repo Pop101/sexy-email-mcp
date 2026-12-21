@@ -1,4 +1,4 @@
-# Runbox Mail MCP
+# Runbox and Proton Mail MCP
 
 ![sexy-email-mcp project banner](docs/readme-cover.svg)
 
@@ -8,6 +8,7 @@
 - [Technologies](#technologies)
 - [Features](#features)
 - [Setup](#setup)
+- [Proton Mail with Hydroxide](#proton-mail-with-hydroxide)
 - [Private templates and signatures](#private-templates-and-signatures)
 - [Attachments](#attachments)
 - [Mailbox subscriptions](#mailbox-subscriptions)
@@ -17,13 +18,13 @@
 
 ## Why this fork
 
-Forked from [mexican75/simple-email-mcp](https://github.com/mexican75/simple-email-mcp). This fork adapts the original mail MCP server for Runbox and adds attachments, private templates and signatures, and mailbox subscriptions.
+Forked from [mexican75/simple-email-mcp](https://github.com/mexican75/simple-email-mcp). This fork supports Runbox and Proton Mail through Hydroxide, and adds attachments, private templates and signatures, and mailbox subscriptions.
 
 ## Technologies
 
 [Python](https://www.python.org/) · [MCP](https://modelcontextprotocol.io/)
 
-A focused Model Context Protocol server for up to two Runbox IMAP/SMTP accounts. It provides inbox review, folder listing, search, message reading, attachments, reusable private templates and signatures, threaded drafts, and explicitly approved sending.
+A focused Model Context Protocol server for up to two accounts, using Runbox directly or Proton Mail through a separately running [Hydroxide](https://codeberg.org/emersion/hydroxide) bridge. It provides inbox review, folder listing, search, message reading, attachments, reusable private templates and signatures, threaded drafts, and explicitly approved sending.
 
 The running transport is Streamable HTTP on `127.0.0.1:3110/mcp`. Put it behind your own authenticated HTTPS gateway; do not expose the backend directly.
 
@@ -43,23 +44,63 @@ The running transport is Streamable HTTP on `127.0.0.1:3110/mcp`. Put it behind 
 
 ## Setup
 
-Create a virtual environment and install the package:
+Clone the repository, then create a virtual environment and install the package:
 
 ```bash
+git clone https://github.com/Pop101/sexy-email-mcp.git
+cd sexy-email-mcp
 python3 -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-Run the interactive credential setup:
+For Proton Mail, first have the [external Hydroxide service](#proton-mail-with-hydroxide) ready. Then run the interactive credential setup:
 
 ```bash
 .venv/bin/python scripts/setup.py
 .venv/bin/python scripts/setup.py --verify
 ```
 
-The setup prompts for one or two account labels, Runbox login addresses, and app passwords. Credentials are stored in `.secrets/accounts.json` with mode 0600. The `.secrets/` directory is ignored by Git. To replace credentials, run `scripts/setup.py --replace`.
+The setup prompts for one or two account labels, a provider (`runbox` or `hydroxide`), and the corresponding credentials. You can mix providers. Runbox uses an app password; Hydroxide uses its generated bridge password. Credentials are stored in `.secrets/accounts.json` with mode 0600 by default; `MAIL_ACCOUNTS_FILE` selects another private path for both setup and the server. The `.secrets/` directory is ignored by Git. To replace credentials, run `scripts/setup.py --replace`.
+
+Existing account records without a `provider` or endpoint settings continue to use Runbox. An optional `username` sets the login name separately from the email `address`; when omitted, the address is used for login. Optional `imap` and `smtp` objects each specify `host`, `port`, and `security`. The security modes are `tls` for implicit TLS, `starttls` for a required TLS upgrade before authentication, and `plain` for an unencrypted connection. TLS modes validate server certificates.
 
 Account labels are local identifiers such as `primary` or `secondary`; they are not email addresses. Optional `send_as` entries in the private account records authorize additional outgoing From addresses. Incoming recipient headers never authorize an outgoing alias.
+
+## Proton Mail with Hydroxide
+
+Install, authenticate, and supervise Hydroxide independently, following its [upstream installation and authentication instructions on Codeberg](https://codeberg.org/emersion/hydroxide#setup). The gateway connects to the running service's IMAP and SMTP endpoints. Hydroxide's installation, account state, version, and process management belong to that external service.
+
+Choose `hydroxide` in `scripts/setup.py`. Supply the **exact, case-sensitive username used to authenticate Hydroxide** and its **generated bridge password**. The gateway uses that bridge password for mail access; `address` is the outgoing email address and can differ from `username`.
+
+Example `.secrets/accounts.json` for an independently running Hydroxide service on the same host. Replace the placeholder credentials and keep the file mode 0600:
+
+```json
+{
+  "accounts": [
+    {
+      "name": "proton",
+      "provider": "hydroxide",
+      "address": "sender@example.net",
+      "username": "YOUR_EXACT_HYDROXIDE_LOGIN",
+      "password": "YOUR_GENERATED_BRIDGE_PASSWORD",
+      "send_as": [],
+      "imap": {"host": "127.0.0.1", "port": 1143, "security": "plain"},
+      "smtp": {"host": "127.0.0.1", "port": 1025, "security": "plain"}
+    }
+  ]
+}
+```
+
+| Provider | Default IMAP | Default SMTP | Default security |
+|---|---|---|---|
+| `runbox` | `mail.runbox.com:993` | `mail.runbox.com:465` | `tls` |
+| `hydroxide` | `127.0.0.1:1143` | `127.0.0.1:1025` | `plain` |
+
+Omitting `imap` or `smtp` uses the corresponding provider default. Set `provider` to `hydroxide` even with custom endpoints: it also selects Hydroxide's message-reference and Sent-folder behavior. For a remote Hydroxide service, configure TLS on that service and select `security: "tls"` with a hostname matching its certificate.
+
+Run `scripts/setup.py --verify` once the service and account record are ready. It checks IMAP login and SMTP without sending mail. Hydroxide saves sent mail through Proton, so the gateway does not append a second copy. After a successful SMTP submission, `saved_to_sent` reflects that provider-managed behavior; the gateway does not independently reread the Sent folder.
+
+The message-reference compatibility checks were tested against Hydroxide [v0.2.33, commit `02b3b6c8aff726d2404b6ed5f6ba1b7937e1f30e`](https://codeberg.org/emersion/hydroxide/src/commit/02b3b6c8aff726d2404b6ed5f6ba1b7937e1f30e). They depend on Hydroxide's deterministic MIME-boundary identity, an upstream implementation detail with no documented stability contract. This behavior is specific to the `hydroxide` provider, not a general MIME identity guarantee. An absent or inconsistent identity fails the operation, with no numeric-UID fallback. You control the external Hydroxide version; recheck mailbox operations when upgrading it. Live Proton authentication and mailbox operations remain untested by this project's synthetic tests.
 
 ## Private templates and signatures
 
@@ -159,6 +200,8 @@ MAIL_PUBLIC_TOKEN=<oauth-access-token> .venv/bin/python deploy/subscription_smok
 - `list_templates`, `list_signatures`
 - `prepare_email`, `prepare_reply`, `send_draft`
 
+Treat each returned `uid` as an opaque string. Pass it unchanged, with the same account and folder, to `read_message`, `get_attachment`, and `prepare_reply`. For Hydroxide, the gateway resolves the reference and checks the fetched message before using its content, so reconnects that renumber IMAP UIDs cannot silently select another message. Runbox continues to return numeric UID strings. See the [Hydroxide compatibility scope](#proton-mail-with-hydroxide) before changing the external bridge version.
+
 `send_draft` requires `approved=true`. Prepare and send are deliberately separate operations. Drafts expire after 30 minutes, are limited to 20 pending records, and cannot be sent twice using the same draft ID. A delivery error after SMTP DATA can be uncertain; check the Sent folder before preparing another attempt.
 
 Set `MAIL_ENABLE_SEND=false` and restart the service to remove `send_draft` from the tool surface.
@@ -169,7 +212,7 @@ Set `MAIL_ENABLE_SEND=false` and restart the service to remove `send_draft` from
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-The focused suite covers account routing, sender authority, templates, and signatures using synthetic data and fake credentials. Transport and subscription behavior is covered by the live smoke probes instead of duplicating SDK tests. No mailbox is accessed and no email is sent by the unit tests. Deployment and service notes are in [DEPLOYMENT.md](DEPLOYMENT.md).
+The focused suite covers provider selection, credential setup, account routing, sender authority, templates, and signatures using synthetic data and fake credentials. MCP transport and subscription behavior is covered by the live smoke probes instead of duplicating SDK tests. No mailbox is accessed and no email is sent by the unit tests. Deployment and service notes are in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## License and lineage
 

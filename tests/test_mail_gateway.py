@@ -8,12 +8,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 import mail_gateway as server
+from accounts import AccountRecord
 
 ROWS = {
-    "primary": {"name": "primary", "address": "primary@example.net",
-                "password": "FAKE_TEST_PASSWORD", "send_as": ["support@example.net"]},
-    "secondary": {"name": "secondary", "address": "secondary@example.net",
-                  "password": "FAKE_TEST_PASSWORD", "send_as": []},
+    "primary": AccountRecord(name="primary", address="primary@example.net",
+                             password="FAKE_TEST_PASSWORD", send_as=["support@example.net"]),
+    "secondary": AccountRecord(name="secondary", address="secondary@example.net",
+                               password="FAKE_TEST_PASSWORD", send_as=[]),
 }
 
 
@@ -65,7 +66,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_revoking_outgoing_alias_blocks_a_prepared_draft(self):
         draft = server.prepare_email("primary", ["person@example.com"], "Hi", "Body", sender="support@example.net")
-        with patch.object(server, "_config", return_value={"primary": {**ROWS["primary"], "send_as": []},
+        with patch.object(server, "_config", return_value={"primary": ROWS["primary"].model_copy(update={"send_as": []}),
                                                           "secondary": ROWS["secondary"]}):
             with patch.object(server.smtplib, "SMTP_SSL") as smtp, self.assertRaises(Exception):
                 server.send_draft("primary", draft["draft_id"], approved=True)

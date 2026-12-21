@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sexy-email-mcp"
 version = "1.1.0"
-description = "Two-account Runbox MCP behind mcp-front"
+description = "Two-account Runbox and Proton Mail MCP behind mcp-front"
 requires-python = ">=3.12"
 dependencies = ["mcp==2.3.0", "email-validator>=2.3.0,<3"]
 
@@ -13,4 +13,4 @@ dependencies = ["mcp==2.3.0", "email-validator>=2.3.0,<3"]
 sexy-email-mcp = "mail_gateway:main"
 
 [tool.setuptools]
-py-modules = ["mail_gateway"]
+py-modules = ["mail_gateway", "accounts"]
