@@ -24,7 +24,7 @@ Forked from [mexican75/simple-email-mcp](https://github.com/mexican75/simple-ema
 
 [Python](https://www.python.org/) · [MCP](https://modelcontextprotocol.io/)
 
-A focused Model Context Protocol server for up to two accounts, using Runbox directly or Proton Mail through a local [Hydroxide](https://codeberg.org/emersion/hydroxide) bridge. It provides inbox review, folder listing, search, message reading, attachments, reusable private templates and signatures, threaded drafts, and explicitly approved sending.
+A focused Model Context Protocol server for up to two accounts, using Runbox directly or Proton Mail through a separately running [Hydroxide](https://codeberg.org/emersion/hydroxide) bridge. It provides inbox review, folder listing, search, message reading, attachments, reusable private templates and signatures, threaded drafts, and explicitly approved sending.
 
 The running transport is Streamable HTTP on `127.0.0.1:3110/mcp`. Put it behind your own authenticated HTTPS gateway; do not expose the backend directly.
 
@@ -47,13 +47,13 @@ The running transport is Streamable HTTP on `127.0.0.1:3110/mcp`. Put it behind 
 Clone the repository, then create a virtual environment and install the package:
 
 ```bash
-git clone --recurse-submodules https://github.com/Pop101/sexy-email-mcp.git
+git clone https://github.com/Pop101/sexy-email-mcp.git
 cd sexy-email-mcp
 python3 -m venv .venv
 .venv/bin/pip install -e .
 ```
 
-For Proton Mail, first complete [Hydroxide setup](#proton-mail-with-hydroxide). Then run the interactive credential setup:
+For Proton Mail, first have the [external Hydroxide service](#proton-mail-with-hydroxide) ready. Then run the interactive credential setup:
 
 ```bash
 .venv/bin/python scripts/setup.py
@@ -62,38 +62,45 @@ For Proton Mail, first complete [Hydroxide setup](#proton-mail-with-hydroxide). 
 
 The setup prompts for one or two account labels, a provider (`runbox` or `hydroxide`), and the corresponding credentials. You can mix providers. Runbox uses an app password; Hydroxide uses its generated bridge password. Credentials are stored in `.secrets/accounts.json` with mode 0600 by default; `MAIL_ACCOUNTS_FILE` selects another private path for both setup and the server. The `.secrets/` directory is ignored by Git. To replace credentials, run `scripts/setup.py --replace`.
 
-Existing account records without a `provider` continue to use Runbox. An optional `username` sets the login name separately from the email `address`; when omitted, the address is used for login.
+Existing account records without a `provider` or endpoint settings continue to use Runbox. An optional `username` sets the login name separately from the email `address`; when omitted, the address is used for login. Optional `imap` and `smtp` objects each specify `host`, `port`, and `security`. The security modes are `tls` for implicit TLS, `starttls` for a required TLS upgrade before authentication, and `plain` for an unencrypted connection. TLS modes validate server certificates.
 
 Account labels are local identifiers such as `primary` or `secondary`; they are not email addresses. Optional `send_as` entries in the private account records authorize additional outgoing From addresses. Incoming recipient headers never authorize an outgoing alias.
 
 ## Proton Mail with Hydroxide
 
-The root `hydroxide/` directory is a Git submodule from **`https://codeberg.org/emersion/hydroxide.git`**, pinned to [v0.2.33](https://codeberg.org/emersion/hydroxide/src/commit/02b3b6c8aff726d2404b6ed5f6ba1b7937e1f30e). Its build requires **Go 1.26.0 or newer**. From this repository's root:
+Install, authenticate, and supervise Hydroxide independently, following its [upstream installation and authentication instructions on Codeberg](https://codeberg.org/emersion/hydroxide#setup). The gateway connects to the running service's IMAP and SMTP endpoints. Hydroxide's installation, account state, version, and process management belong to that external service.
 
-```bash
-git submodule update --init --recursive
-mkdir -p .local/bin
-(cd hydroxide && go build -o ../.local/bin/hydroxide ./cmd/hydroxide)
-umask 077
-mkdir -p .secrets
-chmod 700 .secrets
-export XDG_CONFIG_HOME="$PWD/.secrets"
-.local/bin/hydroxide auth you@proton.me
-.local/bin/hydroxide -disable-carddav serve
+Choose `hydroxide` in `scripts/setup.py`. Supply the **exact, case-sensitive username used to authenticate Hydroxide** and its **generated bridge password**. The gateway uses that bridge password for mail access; `address` is the outgoing email address and can differ from `username`.
+
+Example `.secrets/accounts.json` for an independently running Hydroxide service on the same host. Replace the placeholder credentials and keep the file mode 0600:
+
+```json
+{
+  "accounts": [
+    {
+      "name": "proton",
+      "provider": "hydroxide",
+      "address": "sender@example.net",
+      "username": "YOUR_EXACT_HYDROXIDE_LOGIN",
+      "password": "YOUR_GENERATED_BRIDGE_PASSWORD",
+      "send_as": [],
+      "imap": {"host": "127.0.0.1", "port": 1143, "security": "plain"},
+      "smtp": {"host": "127.0.0.1", "port": 1025, "security": "plain"}
+    }
+  ]
+}
 ```
 
-`auth` handles the Proton login prompts and prints a **bridge password**. Save that password for `scripts/setup.py`; the MCP does not use your Proton login password. Keep the same `XDG_CONFIG_HOME` and operating-system user for authentication and the running bridge. The commands above keep Hydroxide's encrypted account state and mailbox database in `.secrets/hydroxide/`, and its binary in the ignored `.local/bin/` directory.
-
-Leave `serve` running and open another terminal to run `scripts/setup.py`. Choose `hydroxide`, enter your outgoing email address, and enter the **exact, case-sensitive username passed to `hydroxide auth`** when prompted for the login name. The username can differ from the email address. Enter the generated bridge password and then run `scripts/setup.py --verify` to check IMAP login and SMTP without sending mail. To run the bridge persistently, use the [optional systemd service](DEPLOYMENT.md#hydroxide-service).
-
-| Provider | IMAP | SMTP | Connection security |
+| Provider | Default IMAP | Default SMTP | Default security |
 |---|---|---|---|
-| `runbox` | `mail.runbox.com:993` | `mail.runbox.com:465` | TLS with certificate validation |
-| `hydroxide` | `127.0.0.1:1143` | `127.0.0.1:1025` | Local bridge connections without TLS |
+| `runbox` | `mail.runbox.com:993` | `mail.runbox.com:465` | `tls` |
+| `hydroxide` | `127.0.0.1:1143` | `127.0.0.1:1025` | `plain` |
 
-The Hydroxide integration uses these fixed loopback endpoints; run the bridge on the same machine with its default mail ports. `-disable-carddav` leaves only the mail services running. Hydroxide saves sent mail through Proton, so the gateway does not append a second copy to the Sent folder. After a successful SMTP submission, `saved_to_sent` reflects that provider-managed behavior; the gateway does not independently reread the Sent folder.
+Omitting `imap` or `smtp` uses the corresponding provider default. Set `provider` to `hydroxide` even with custom endpoints: it also selects Hydroxide's message-reference and Sent-folder behavior. For a remote Hydroxide service, configure TLS on that service and select `security: "tls"` with a hostname matching its certificate.
 
-Hydroxide is a third-party bridge, and upstream still describes its IMAP support as work in progress. The unit tests use synthetic credentials and mocked transports; they do not establish compatibility with a live Proton account. Use `--verify` after authenticating your account, then check the mailbox operations you need.
+Run `scripts/setup.py --verify` once the service and account record are ready. It checks IMAP login and SMTP without sending mail. Hydroxide saves sent mail through Proton, so the gateway does not append a second copy. After a successful SMTP submission, `saved_to_sent` reflects that provider-managed behavior; the gateway does not independently reread the Sent folder.
+
+The message-reference compatibility checks were tested against Hydroxide [v0.2.33, commit `02b3b6c8aff726d2404b6ed5f6ba1b7937e1f30e`](https://codeberg.org/emersion/hydroxide/src/commit/02b3b6c8aff726d2404b6ed5f6ba1b7937e1f30e). They depend on Hydroxide's deterministic MIME-boundary identity, an upstream implementation detail with no documented stability contract. This behavior is specific to the `hydroxide` provider, not a general MIME identity guarantee. An absent or inconsistent identity fails the operation, with no numeric-UID fallback. You control the external Hydroxide version; recheck mailbox operations when upgrading it. Live Proton authentication and mailbox operations remain untested by this project's synthetic tests.
 
 ## Private templates and signatures
 
@@ -193,7 +200,7 @@ MAIL_PUBLIC_TOKEN=<oauth-access-token> .venv/bin/python deploy/subscription_smok
 - `list_templates`, `list_signatures`
 - `prepare_email`, `prepare_reply`, `send_draft`
 
-Treat each returned `uid` as an opaque string. Pass it unchanged, with the same account and folder, to `read_message`, `get_attachment`, and `prepare_reply`. Hydroxide references identify the original message even when reconnects change its numeric IMAP UID; the gateway resolves the reference and checks the fetched message before using its content. Runbox continues to return numeric UID strings. This compatibility handling lives in the gateway; the pinned Hydroxide source is unmodified.
+Treat each returned `uid` as an opaque string. Pass it unchanged, with the same account and folder, to `read_message`, `get_attachment`, and `prepare_reply`. For Hydroxide, the gateway resolves the reference and checks the fetched message before using its content, so reconnects that renumber IMAP UIDs cannot silently select another message. Runbox continues to return numeric UID strings. See the [Hydroxide compatibility scope](#proton-mail-with-hydroxide) before changing the external bridge version.
 
 `send_draft` requires `approved=true`. Prepare and send are deliberately separate operations. Drafts expire after 30 minutes, are limited to 20 pending records, and cannot be sent twice using the same draft ID. A delivery error after SMTP DATA can be uncertain; check the Sent folder before preparing another attempt.
 

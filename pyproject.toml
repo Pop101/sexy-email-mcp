@@ -13,4 +13,4 @@ dependencies = ["mcp==2.3.0", "email-validator>=2.3.0,<3"]
 sexy-email-mcp = "mail_gateway:main"
 
 [tool.setuptools]
-py-modules = ["mail_gateway", "mail_transport"]
+py-modules = ["mail_gateway", "accounts"]

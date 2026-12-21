@@ -7,10 +7,11 @@ import unittest
 from unittest.mock import patch
 
 import mail_gateway as server
+from accounts import AccountRecord, Provider
 
 
-ACCOUNT = {"name": "proton", "provider": "hydroxide", "address": "user@example.net",
-           "username": "ProtonUser", "password": "SYNTHETIC_BRIDGE_PASSWORD", "send_as": []}
+ACCOUNT = AccountRecord(name="proton", provider=Provider.HYDROXIDE, address="user@example.net",
+                        username="ProtonUser", password="SYNTHETIC_BRIDGE_PASSWORD", send_as=[])
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 
 
@@ -106,27 +107,32 @@ class HydroxideIdentityTests(unittest.TestCase):
             with self.subTest(messages=list(messages)):
                 mailbox = Mailbox(messages)
                 with self.sessions(mailbox), self.assertRaises(ValueError):
-                    server._message("proton", f"hydroxide:{B}", "INBOX")
+                    server._message(ACCOUNT, f"hydroxide:{B}", "INBOX")
                 self.assertFalse(any(call[-1] == "(BODY.PEEK[])" for call in mailbox.calls))
 
     def test_uid_reset_between_search_and_body_fetch_is_rejected(self):
         mailbox = Mailbox({2: message(B, "Requested")}, replace_on_body=message(C, "Different"))
         with self.sessions(mailbox), self.assertRaises(ValueError):
-            server._message("proton", f"hydroxide:{B}", "INBOX")
+            server._message(ACCOUNT, f"hydroxide:{B}", "INBOX")
         self.assertIn(("fetch", "2", "(BODY.PEEK[])"), mailbox.calls)
 
     def test_latest_reference_detects_same_count_message_replacement(self):
         before = Mailbox({1: message(A, "A"), 2: message(B, "B")})
         after = Mailbox({1: message(A, "A"), 2: message(C, "C")})
         with self.sessions(before, after):
-            first = server._latest_uid("proton")
-            second = server._latest_uid("proton")
+            first = server._latest_uid(ACCOUNT)
+            second = server._latest_uid(ACCOUNT)
         self.assertEqual(first, f"hydroxide:{B}")
         self.assertEqual(second, f"hydroxide:{C}")
 
     def test_hydroxide_rejects_raw_numeric_uids(self):
         with self.assertRaises(ValueError), self.sessions(Mailbox({2: message(C, "Wrong")})):
-            server._message("proton", "2", "INBOX")
+            server._message(ACCOUNT, "2", "INBOX")
+
+    def test_runbox_messages_do_not_use_boundary_identity(self):
+        mailbox = Mailbox({2: message(B, "Ordinary multipart mail")})
+        listed = server._heads(mailbox, [b"2"], provider=Provider.RUNBOX)
+        self.assertEqual(listed[0]["uid"], "2")
 
     def test_listing_rejects_missing_stable_boundary(self):
         raw = b"From: sender@example.org\r\nSubject: Missing boundary\r\n\r\nBody\r\n"
