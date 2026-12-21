@@ -1,5 +1,5 @@
 [Unit]
-Description=Runbox Mail MCP behind mcp-front
+Description=Mail MCP behind mcp-front
 Wants=network-online.target
 After=network-online.target
 StartLimitIntervalSec=0
